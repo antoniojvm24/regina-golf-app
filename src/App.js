@@ -58,8 +58,10 @@ const GolfScoringPremium = () => {
     '7:20 AM', '7:30 AM', '7:40 AM', '7:50 AM', '8:00 AM'
   ];
   
-  const [selectedHole, setSelectedHole] = useState('1');
-  const [selectedTeeTime, setSelectedTeeTime] = useState('6:30 AM');
+  const [useHole1, setUseHole1] = useState(true);
+  const [useHole10, setUseHole10] = useState(false);
+  const [startTimeHole1, setStartTimeHole1] = useState('6:30 AM');
+  const [startTimeHole10, setStartTimeHole10] = useState('7:20 AM');
 
   const [rounds, setRounds] = useState([
     {
@@ -121,30 +123,64 @@ const GolfScoringPremium = () => {
       return;
     }
 
+    // Validate that at least one hole is selected
+    if (!useHole1 && !useHole10) {
+      alert('Please select at least one starting hole (Hole 1 or Hole 10)');
+      return;
+    }
+
     // Sort by handicap
     const sorted = [...playersToUse].sort((a, b) => a.hcp - b.hcp);
 
-    // Create foursomes (4 players per group)
+    // Create foursomes
     const groups = [];
     for (let i = 0; i < sorted.length; i += 4) {
       const group = sorted.slice(i, i + 4);
       groups.push(group);
     }
 
-    // Generate tee times using selected time and tee times array
-    const startTimeIndex = TEE_TIME_OPTIONS.indexOf(selectedTeeTime);
+    // Distribute groups across holes
+    const groupsWithTimes = [];
+    let hole1GroupCount = 0;
+    let hole10GroupCount = 0;
     
-    const groupsWithTimes = groups.map((group, idx) => {
-      const teeTimeIndex = (startTimeIndex + idx) % TEE_TIME_OPTIONS.length;
-      const teeTime = TEE_TIME_OPTIONS[teeTimeIndex];
+    // Calculate how many groups per hole
+    const totalGroups = groups.length;
+    const hole1Groups = useHole1 && useHole10 ? Math.ceil(totalGroups / 2) : (useHole1 ? totalGroups : 0);
+    const hole10Groups = useHole10 ? totalGroups - hole1Groups : 0;
+
+    groups.forEach((group, idx) => {
+      let hole, startTime, groupNum;
       
-      return {
+      if (idx < hole1Groups) {
+        // Assign to Hole 1
+        hole = '1';
+        startTime = startTimeHole1;
+        groupNum = hole1GroupCount++;
+      } else {
+        // Assign to Hole 10
+        hole = '10';
+        startTime = startTimeHole10;
+        groupNum = hole10GroupCount++;
+      }
+
+      const timeIndex = TEE_TIME_OPTIONS.indexOf(startTime);
+      const adjustedTimeIndex = (timeIndex + groupNum) % TEE_TIME_OPTIONS.length;
+      const teeTime = TEE_TIME_OPTIONS[adjustedTimeIndex];
+
+      groupsWithTimes.push({
         groupNumber: idx + 1,
+        hole: hole,
         teeTime: teeTime,
-        hole: selectedHole,
         players: group,
         pairingType: group.length === 4 ? 'Foursome' : `${group.length} Players`
-      };
+      });
+    });
+
+    // Sort by hole, then by tee time
+    groupsWithTimes.sort((a, b) => {
+      if (a.hole !== b.hole) return a.hole - b.hole;
+      return TEE_TIME_OPTIONS.indexOf(a.teeTime) - TEE_TIME_OPTIONS.indexOf(b.teeTime);
     });
 
     // Create tee sheet
@@ -152,15 +188,24 @@ const GolfScoringPremium = () => {
       id: Date.now().toString(),
       date: new Date().toISOString().split('T')[0],
       totalPlayers: playersToUse.length,
-      startingHole: selectedHole,
-      startingTime: selectedTeeTime,
+      holesUsed: [useHole1 ? '1' : null, useHole10 ? '10' : null].filter(Boolean),
+      startTimes: {
+        hole1: useHole1 ? startTimeHole1 : null,
+        hole10: useHole10 ? startTimeHole10 : null
+      },
       groups: groupsWithTimes,
       createdAt: new Date().toLocaleString()
     };
 
     setTeeSheets([newTeeSheet, ...teeSheets]);
     setShowNewTeeSheet(false);
-    alert(`✅ Tee sheet created! ${groups.length} groups, ${playersToUse.length} players, Starting Hole ${selectedHole} at ${selectedTeeTime}`);
+    
+    const holesText = newTeeSheet.holesUsed.map(h => `Hole ${h}`).join(' + ');
+    const groupsPerHole = hole1Groups > 0 && hole10Groups > 0 
+      ? `${hole1Groups} groups from Hole 1, ${hole10Groups} groups from Hole 10`
+      : `${totalGroups} groups`;
+    
+    alert(`✅ Tee sheet created!\n${groupsPerHole}\n${holesText}\n${playersToUse.length} total players`);
   };
 
   const getRoundResults = (round) => {
@@ -1137,87 +1182,148 @@ const GolfScoringPremium = () => {
                   📋 Select players, starting hole, and tee time. Auto-pairs by handicap into foursomes with 10-minute intervals.
                 </p>
 
-                {/* STARTING HOLE SELECTION */}
+                {/* HOLE 1 CONFIGURATION */}
                 <div style={{
                   background: COLORS.slate[50],
                   padding: '1.5rem',
                   borderRadius: '10px',
                   marginBottom: '1.5rem',
-                  border: `1px solid ${COLORS.primaryLight}`
+                  border: `2px solid ${useHole1 ? COLORS.primary : COLORS.slate[300]}`
                 }}>
-                  <h4 style={{
-                    fontSize: '0.95rem',
-                    fontWeight: '700',
-                    color: COLORS.primaryDark,
-                    margin: '0 0 1rem'
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '1rem',
+                    marginBottom: '1rem'
                   }}>
-                    ⛳ Starting Hole:
-                  </h4>
-                  <div style={{ display: 'flex', gap: '1rem' }}>
-                    {['1', '10'].map(hole => (
-                      <button
-                        key={hole}
-                        onClick={() => setSelectedHole(hole)}
-                        style={{
-                          flex: 1,
-                          padding: '0.875rem',
-                          background: selectedHole === hole ? COLORS.primary : COLORS.white,
-                          color: selectedHole === hole ? COLORS.white : COLORS.primaryDark,
-                          border: `2px solid ${selectedHole === hole ? COLORS.primary : COLORS.primaryLight}`,
-                          borderRadius: '8px',
-                          fontWeight: '700',
-                          cursor: 'pointer',
-                          fontSize: '1rem',
-                          transition: 'all 0.3s ease'
-                        }}
-                      >
-                        Hole {hole}
-                      </button>
-                    ))}
+                    <input
+                      type="checkbox"
+                      checked={useHole1}
+                      onChange={() => setUseHole1(!useHole1)}
+                      style={{
+                        width: '20px',
+                        height: '20px',
+                        cursor: 'pointer'
+                      }}
+                    />
+                    <h4 style={{
+                      fontSize: '1rem',
+                      fontWeight: '700',
+                      color: COLORS.primary,
+                      margin: 0
+                    }}>
+                      ⛳ Hole 1 Configuration
+                    </h4>
                   </div>
+                  
+                  {useHole1 && (
+                    <div>
+                      <p style={{
+                        fontSize: '0.85rem',
+                        color: COLORS.slate[600],
+                        margin: '0 0 1rem'
+                      }}>
+                        Select starting tee time for Hole 1 groups:
+                      </p>
+                      <div style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(75px, 1fr))',
+                        gap: '0.5rem'
+                      }}>
+                        {TEE_TIME_OPTIONS.map(time => (
+                          <button
+                            key={`hole1-${time}`}
+                            onClick={() => setStartTimeHole1(time)}
+                            style={{
+                              padding: '0.65rem',
+                              background: startTimeHole1 === time ? COLORS.primary : COLORS.white,
+                              color: startTimeHole1 === time ? COLORS.white : COLORS.primaryDark,
+                              border: `2px solid ${startTimeHole1 === time ? COLORS.primary : COLORS.primaryLight}`,
+                              borderRadius: '6px',
+                              fontWeight: startTimeHole1 === time ? '700' : '600',
+                              cursor: 'pointer',
+                              fontSize: '0.8rem',
+                              transition: 'all 0.2s ease'
+                            }}
+                          >
+                            {time}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                {/* STARTING TEE TIME SELECTION */}
+                {/* HOLE 10 CONFIGURATION */}
                 <div style={{
                   background: COLORS.slate[50],
                   padding: '1.5rem',
                   borderRadius: '10px',
                   marginBottom: '1.5rem',
-                  border: `1px solid ${COLORS.primaryLight}`
+                  border: `2px solid ${useHole10 ? COLORS.gold : COLORS.slate[300]}`
                 }}>
-                  <h4 style={{
-                    fontSize: '0.95rem',
-                    fontWeight: '700',
-                    color: COLORS.primaryDark,
-                    margin: '0 0 1rem'
-                  }}>
-                    🕐 Starting Tee Time:
-                  </h4>
                   <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))',
-                    gap: '0.5rem'
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '1rem',
+                    marginBottom: '1rem'
                   }}>
-                    {TEE_TIME_OPTIONS.map(time => (
-                      <button
-                        key={time}
-                        onClick={() => setSelectedTeeTime(time)}
-                        style={{
-                          padding: '0.75rem',
-                          background: selectedTeeTime === time ? COLORS.primary : COLORS.white,
-                          color: selectedTeeTime === time ? COLORS.white : COLORS.primaryDark,
-                          border: `2px solid ${selectedTeeTime === time ? COLORS.primary : COLORS.primaryLight}`,
-                          borderRadius: '6px',
-                          fontWeight: selectedTeeTime === time ? '700' : '600',
-                          cursor: 'pointer',
-                          fontSize: '0.85rem',
-                          transition: 'all 0.2s ease'
-                        }}
-                      >
-                        {time}
-                      </button>
-                    ))}
+                    <input
+                      type="checkbox"
+                      checked={useHole10}
+                      onChange={() => setUseHole10(!useHole10)}
+                      style={{
+                        width: '20px',
+                        height: '20px',
+                        cursor: 'pointer'
+                      }}
+                    />
+                    <h4 style={{
+                      fontSize: '1rem',
+                      fontWeight: '700',
+                      color: COLORS.gold,
+                      margin: 0
+                    }}>
+                      ⛳ Hole 10 Configuration
+                    </h4>
                   </div>
+                  
+                  {useHole10 && (
+                    <div>
+                      <p style={{
+                        fontSize: '0.85rem',
+                        color: COLORS.slate[600],
+                        margin: '0 0 1rem'
+                      }}>
+                        Select starting tee time for Hole 10 groups:
+                      </p>
+                      <div style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(75px, 1fr))',
+                        gap: '0.5rem'
+                      }}>
+                        {TEE_TIME_OPTIONS.map(time => (
+                          <button
+                            key={`hole10-${time}`}
+                            onClick={() => setStartTimeHole10(time)}
+                            style={{
+                              padding: '0.65rem',
+                              background: startTimeHole10 === time ? COLORS.gold : COLORS.white,
+                              color: startTimeHole10 === time ? COLORS.primaryDark : COLORS.primaryDark,
+                              border: `2px solid ${startTimeHole10 === time ? COLORS.gold : COLORS.primaryLight}`,
+                              borderRadius: '6px',
+                              fontWeight: startTimeHole10 === time ? '700' : '600',
+                              cursor: 'pointer',
+                              fontSize: '0.8rem',
+                              transition: 'all 0.2s ease'
+                            }}
+                          >
+                            {time}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div style={{
@@ -1388,7 +1494,12 @@ const GolfScoringPremium = () => {
                           color: COLORS.cream,
                           fontSize: '0.9rem'
                         }}>
-                          ⛳ Starting Hole {sheet.startingHole} • 🕐 First Tee: {sheet.startingTime} • {sheet.groups.length} Groups • {sheet.totalPlayers} Players
+                          {sheet.holesUsed && sheet.holesUsed.map((hole, idx) => (
+                            <span key={hole}>
+                              {idx > 0 && ' + '}
+                              ⛳ Hole {hole} @ {sheet.startTimes['hole' + hole]}
+                            </span>
+                          ))} • {sheet.groups.length} Groups • {sheet.totalPlayers} Players
                         </p>
                       </div>
                     </div>
@@ -1403,54 +1514,33 @@ const GolfScoringPremium = () => {
                     background: COLORS.slate[50],
                     borderBottom: `1px solid ${COLORS.primaryLight}`
                   }}>
-                    <div style={{
-                      textAlign: 'center',
-                      padding: '1rem',
-                      background: COLORS.white,
-                      borderRadius: '8px'
-                    }}>
-                      <p style={{
-                        fontSize: '0.75rem',
-                        color: COLORS.slate[600],
-                        margin: '0 0 0.5rem',
-                        fontWeight: '700',
-                        textTransform: 'uppercase'
+                    {sheet.holesUsed && sheet.holesUsed.map(hole => (
+                      <div key={hole} style={{
+                        textAlign: 'center',
+                        padding: '1rem',
+                        background: hole === '1' ? 'rgba(107, 142, 47, 0.1)' : 'rgba(212, 165, 116, 0.1)',
+                        borderRadius: '8px',
+                        border: `2px solid ${hole === '1' ? COLORS.primary : COLORS.gold}`
                       }}>
-                        Starting Hole
-                      </p>
-                      <p style={{
-                        fontSize: '2rem',
-                        fontWeight: '700',
-                        color: COLORS.gold,
-                        margin: 0
-                      }}>
-                        {sheet.startingHole}
-                      </p>
-                    </div>
-                    <div style={{
-                      textAlign: 'center',
-                      padding: '1rem',
-                      background: COLORS.white,
-                      borderRadius: '8px'
-                    }}>
-                      <p style={{
-                        fontSize: '0.75rem',
-                        color: COLORS.slate[600],
-                        margin: '0 0 0.5rem',
-                        fontWeight: '700',
-                        textTransform: 'uppercase'
-                      }}>
-                        Starting Time
-                      </p>
-                      <p style={{
-                        fontSize: '1.1rem',
-                        fontWeight: '700',
-                        color: COLORS.primary,
-                        margin: 0
-                      }}>
-                        {sheet.startingTime}
-                      </p>
-                    </div>
+                        <p style={{
+                          fontSize: '0.75rem',
+                          color: COLORS.slate[600],
+                          margin: '0 0 0.5rem',
+                          fontWeight: '700',
+                          textTransform: 'uppercase'
+                        }}>
+                          Hole {hole} Start
+                        </p>
+                        <p style={{
+                          fontSize: '1.1rem',
+                          fontWeight: '700',
+                          color: hole === '1' ? COLORS.primary : COLORS.gold,
+                          margin: 0
+                        }}>
+                          {sheet.startTimes['hole' + hole]}
+                        </p>
+                      </div>
+                    ))}
                     <div style={{
                       textAlign: 'center',
                       padding: '1rem',
