@@ -51,6 +51,15 @@ const GolfScoringPremium = () => {
   ]);
 
   const [teeSheets, setTeeSheets] = useState([]);
+  
+  // Tee time configuration
+  const TEE_TIME_OPTIONS = [
+    '6:30 AM', '6:40 AM', '6:50 AM', '7:00 AM', '7:10 AM',
+    '7:20 AM', '7:30 AM', '7:40 AM', '7:50 AM', '8:00 AM'
+  ];
+  
+  const [selectedHole, setSelectedHole] = useState('1');
+  const [selectedTeeTime, setSelectedTeeTime] = useState('6:30 AM');
 
   const [rounds, setRounds] = useState([
     {
@@ -122,16 +131,17 @@ const GolfScoringPremium = () => {
       groups.push(group);
     }
 
-    // Generate tee times (starting at 7:00 AM, 10-min intervals)
+    // Generate tee times using selected time and tee times array
+    const startTimeIndex = TEE_TIME_OPTIONS.indexOf(selectedTeeTime);
+    
     const groupsWithTimes = groups.map((group, idx) => {
-      const minutes = 420 + (idx * 10); // 420 = 7:00 AM in minutes
-      const hours = Math.floor(minutes / 60);
-      const mins = minutes % 60;
-      const timeStr = `${hours}:${mins.toString().padStart(2, '0')} AM`;
-
+      const teeTimeIndex = (startTimeIndex + idx) % TEE_TIME_OPTIONS.length;
+      const teeTime = TEE_TIME_OPTIONS[teeTimeIndex];
+      
       return {
         groupNumber: idx + 1,
-        teeTime: timeStr,
+        teeTime: teeTime,
+        hole: selectedHole,
         players: group,
         pairingType: group.length === 4 ? 'Foursome' : `${group.length} Players`
       };
@@ -142,13 +152,15 @@ const GolfScoringPremium = () => {
       id: Date.now().toString(),
       date: new Date().toISOString().split('T')[0],
       totalPlayers: playersToUse.length,
+      startingHole: selectedHole,
+      startingTime: selectedTeeTime,
       groups: groupsWithTimes,
       createdAt: new Date().toLocaleString()
     };
 
     setTeeSheets([newTeeSheet, ...teeSheets]);
     setShowNewTeeSheet(false);
-    alert(`✅ Tee sheet created! ${groups.length} groups, ${playersToUse.length} players`);
+    alert(`✅ Tee sheet created! ${groups.length} groups, ${playersToUse.length} players, Starting Hole ${selectedHole} at ${selectedTeeTime}`);
   };
 
   const getRoundResults = (round) => {
@@ -1122,8 +1134,91 @@ const GolfScoringPremium = () => {
                   marginBottom: '1.5rem',
                   fontSize: '0.95rem'
                 }}>
-                  📋 Select players for this week's round. They will be auto-paired by handicap into foursomes with tee times starting at 7:00 AM (10-minute intervals).
+                  📋 Select players, starting hole, and tee time. Auto-pairs by handicap into foursomes with 10-minute intervals.
                 </p>
+
+                {/* STARTING HOLE SELECTION */}
+                <div style={{
+                  background: COLORS.slate[50],
+                  padding: '1.5rem',
+                  borderRadius: '10px',
+                  marginBottom: '1.5rem',
+                  border: `1px solid ${COLORS.primaryLight}`
+                }}>
+                  <h4 style={{
+                    fontSize: '0.95rem',
+                    fontWeight: '700',
+                    color: COLORS.primaryDark,
+                    margin: '0 0 1rem'
+                  }}>
+                    ⛳ Starting Hole:
+                  </h4>
+                  <div style={{ display: 'flex', gap: '1rem' }}>
+                    {['1', '10'].map(hole => (
+                      <button
+                        key={hole}
+                        onClick={() => setSelectedHole(hole)}
+                        style={{
+                          flex: 1,
+                          padding: '0.875rem',
+                          background: selectedHole === hole ? COLORS.primary : COLORS.white,
+                          color: selectedHole === hole ? COLORS.white : COLORS.primaryDark,
+                          border: `2px solid ${selectedHole === hole ? COLORS.primary : COLORS.primaryLight}`,
+                          borderRadius: '8px',
+                          fontWeight: '700',
+                          cursor: 'pointer',
+                          fontSize: '1rem',
+                          transition: 'all 0.3s ease'
+                        }}
+                      >
+                        Hole {hole}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* STARTING TEE TIME SELECTION */}
+                <div style={{
+                  background: COLORS.slate[50],
+                  padding: '1.5rem',
+                  borderRadius: '10px',
+                  marginBottom: '1.5rem',
+                  border: `1px solid ${COLORS.primaryLight}`
+                }}>
+                  <h4 style={{
+                    fontSize: '0.95rem',
+                    fontWeight: '700',
+                    color: COLORS.primaryDark,
+                    margin: '0 0 1rem'
+                  }}>
+                    🕐 Starting Tee Time:
+                  </h4>
+                  <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))',
+                    gap: '0.5rem'
+                  }}>
+                    {TEE_TIME_OPTIONS.map(time => (
+                      <button
+                        key={time}
+                        onClick={() => setSelectedTeeTime(time)}
+                        style={{
+                          padding: '0.75rem',
+                          background: selectedTeeTime === time ? COLORS.primary : COLORS.white,
+                          color: selectedTeeTime === time ? COLORS.white : COLORS.primaryDark,
+                          border: `2px solid ${selectedTeeTime === time ? COLORS.primary : COLORS.primaryLight}`,
+                          borderRadius: '6px',
+                          fontWeight: selectedTeeTime === time ? '700' : '600',
+                          cursor: 'pointer',
+                          fontSize: '0.85rem',
+                          transition: 'all 0.2s ease'
+                        }}
+                      >
+                        {time}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <div style={{
                   background: COLORS.slate[50],
@@ -1293,7 +1388,7 @@ const GolfScoringPremium = () => {
                           color: COLORS.cream,
                           fontSize: '0.9rem'
                         }}>
-                          🕐 First Tee: 7:00 AM • {sheet.groups.length} Groups • {sheet.totalPlayers} Players
+                          ⛳ Starting Hole {sheet.startingHole} • 🕐 First Tee: {sheet.startingTime} • {sheet.groups.length} Groups • {sheet.totalPlayers} Players
                         </p>
                       </div>
                     </div>
@@ -1308,6 +1403,54 @@ const GolfScoringPremium = () => {
                     background: COLORS.slate[50],
                     borderBottom: `1px solid ${COLORS.primaryLight}`
                   }}>
+                    <div style={{
+                      textAlign: 'center',
+                      padding: '1rem',
+                      background: COLORS.white,
+                      borderRadius: '8px'
+                    }}>
+                      <p style={{
+                        fontSize: '0.75rem',
+                        color: COLORS.slate[600],
+                        margin: '0 0 0.5rem',
+                        fontWeight: '700',
+                        textTransform: 'uppercase'
+                      }}>
+                        Starting Hole
+                      </p>
+                      <p style={{
+                        fontSize: '2rem',
+                        fontWeight: '700',
+                        color: COLORS.gold,
+                        margin: 0
+                      }}>
+                        {sheet.startingHole}
+                      </p>
+                    </div>
+                    <div style={{
+                      textAlign: 'center',
+                      padding: '1rem',
+                      background: COLORS.white,
+                      borderRadius: '8px'
+                    }}>
+                      <p style={{
+                        fontSize: '0.75rem',
+                        color: COLORS.slate[600],
+                        margin: '0 0 0.5rem',
+                        fontWeight: '700',
+                        textTransform: 'uppercase'
+                      }}>
+                        Starting Time
+                      </p>
+                      <p style={{
+                        fontSize: '1.1rem',
+                        fontWeight: '700',
+                        color: COLORS.primary,
+                        margin: 0
+                      }}>
+                        {sheet.startingTime}
+                      </p>
+                    </div>
                     <div style={{
                       textAlign: 'center',
                       padding: '1rem',
@@ -1453,15 +1596,32 @@ const GolfScoringPremium = () => {
                             </div>
                           </div>
                           <div style={{
-                            background: COLORS.primary,
-                            color: COLORS.white,
-                            padding: '0.75rem 1.25rem',
-                            borderRadius: '8px',
-                            fontWeight: '700',
-                            fontSize: '1rem',
-                            textAlign: 'center'
+                            display: 'flex',
+                            gap: '0.75rem',
+                            flexWrap: 'wrap'
                           }}>
-                            🕐 {group.teeTime}
+                            <div style={{
+                              background: COLORS.gold,
+                              color: COLORS.primaryDark,
+                              padding: '0.75rem 1.25rem',
+                              borderRadius: '8px',
+                              fontWeight: '700',
+                              fontSize: '1rem',
+                              textAlign: 'center'
+                            }}>
+                              ⛳ Hole {group.hole}
+                            </div>
+                            <div style={{
+                              background: COLORS.primary,
+                              color: COLORS.white,
+                              padding: '0.75rem 1.25rem',
+                              borderRadius: '8px',
+                              fontWeight: '700',
+                              fontSize: '1rem',
+                              textAlign: 'center'
+                            }}>
+                              🕐 {group.teeTime}
+                            </div>
                           </div>
                         </div>
 
@@ -1534,7 +1694,7 @@ const GolfScoringPremium = () => {
                       <button
                         onClick={() => {
                           const csv = sheet.groups.map(g => 
-                            `Group ${g.groupNumber},${g.teeTime},"${g.players.map(p => p.name).join(', ')}"`
+                            `Group ${g.groupNumber},Hole ${g.hole},${g.teeTime},"${g.players.map(p => p.name).join(', ')}"`
                           ).join('\n');
                           const element = document.createElement('a');
                           element.setAttribute('href', 'data:text/plain;charset=utf-8,' + encodeURIComponent(csv));
@@ -1567,8 +1727,8 @@ const GolfScoringPremium = () => {
                       </button>
                       <button
                         onClick={() => {
-                          const text = sheet.groups.map(g => 
-                            `GROUP ${g.groupNumber} - ${g.teeTime}\n${g.players.map(p => `  • ${p.name} (HCP ${p.hcp})`).join('\n')}\n`
+                          const text = `Regina Golf Club - Tee Sheet for ${new Date(sheet.date).toLocaleDateString()}\nStarting Hole ${sheet.startingHole} at ${sheet.startingTime}\n\n` + sheet.groups.map(g => 
+                            `GROUP ${g.groupNumber} - HOLE ${g.hole} - ${g.teeTime}\n${g.players.map(p => `  • ${p.name} (HCP ${p.hcp})`).join('\n')}\n`
                           ).join('\n');
                           navigator.clipboard.writeText(text);
                           alert('✅ Tee sheet copied to clipboard!');
