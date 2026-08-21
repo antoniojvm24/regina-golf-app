@@ -43,11 +43,11 @@ const GolfScoringPremium = () => {
 
   // Data
   const [players, setPlayers] = useState([
-    { id: '1', name: 'Antonio', hcp: 8, email: 'antonio@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE001' },
-    { id: '2', name: 'Carlos', hcp: 15, email: 'carlos@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE002' },
-    { id: '3', name: 'Diego', hcp: 22, email: 'diego@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE003' },
-    { id: '4', name: 'Miguel', hcp: 5, email: 'miguel@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE004' },
-    { id: '5', name: 'Juan', hcp: 18, email: 'juan@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE005' },
+    { id: '1', name: 'Antonio', hcp: 8, email: 'antonio@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE001', teeHandicaps: {}, preferredPartners: [], restrictedPartners: [] },
+    { id: '2', name: 'Carlos', hcp: 15, email: 'carlos@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE002', teeHandicaps: {}, preferredPartners: [], restrictedPartners: [] },
+    { id: '3', name: 'Diego', hcp: 22, email: 'diego@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE003', teeHandicaps: {}, preferredPartners: [], restrictedPartners: [] },
+    { id: '4', name: 'Miguel', hcp: 5, email: 'miguel@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE004', teeHandicaps: {}, preferredPartners: [], restrictedPartners: [] },
+    { id: '5', name: 'Juan', hcp: 18, email: 'juan@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE005', teeHandicaps: {}, preferredPartners: [], restrictedPartners: [] },
   ]);
 
   const [teeSheets, setTeeSheets] = useState([]);
@@ -81,10 +81,14 @@ const GolfScoringPremium = () => {
 
   const [tournaments, setTournaments] = useState([]);
   const [currentRoundId, setCurrentRoundId] = useState(null);
-  const [scoreInputData, setScoreInputData] = useState({ playerId: '', grossScore: '' });
+  const [scoreInputData, setScoreInputData] = useState({ playerId: '', grossScore: '', tee: 'Amarillo', updatedHcp: '' });
   const [formData, setFormData] = useState({ name: '', hcp: '', email: '', isGuest: false, ghin: '' });
   const [newRoundType, setNewRoundType] = useState('regular');
   const [tournamentData, setTournamentData] = useState({ name: '', date: '' });
+  const [editingPairingsFor, setEditingPairingsFor] = useState(null);
+
+  const TEE_COLORS = ['Rojo', 'Amarillo', 'Blanco', 'Azul'];
+  const COURSE_NAME = 'Summit Golf Club, Panama';
 
   // ===== AUTHENTICATION =====
   const handleLogin = () => {
@@ -112,7 +116,78 @@ const GolfScoringPremium = () => {
     return 'C';
   };
 
+  // Returns the player's whole-number course handicap for the tee they played,
+  // falling back to their general HCP if no tee-specific value has been set yet.
+  const getEffectiveHcp = (player, tee) => {
+    if (!player) return 0;
+    if (player.teeHandicaps && player.teeHandicaps[tee] !== undefined && player.teeHandicaps[tee] !== null && player.teeHandicaps[tee] !== '') {
+      return player.teeHandicaps[tee];
+    }
+    return player.hcp;
+  };
+
   // ===== TEE TIME PAIRINGS =====
+  // ===== CONSTRAINED GROUPING (respects preferred + restricted partners) =====
+  const buildConstrainedGroups = (sortedPlayers) => {
+    const remaining = [...sortedPlayers];
+    const groups = [];
+
+    const hasConflict = (group, candidate) => {
+      return group.some(g =>
+        (g.restrictedPartners || []).includes(candidate.id) ||
+        (candidate.restrictedPartners || []).includes(g.id)
+      );
+    };
+
+    while (remaining.length > 0) {
+      const anchor = remaining.shift();
+      const group = [anchor];
+
+      // Step 1: try to pull in preferred partners of anyone currently in the group
+      let addedPreferred = true;
+      while (group.length < 4 && addedPreferred) {
+        addedPreferred = false;
+        for (const member of group) {
+          const prefIds = member.preferredPartners || [];
+          for (const prefId of prefIds) {
+            const idx = remaining.findIndex(p => p.id === prefId);
+            if (idx !== -1 && group.length < 4) {
+              const candidate = remaining[idx];
+              if (!hasConflict(group, candidate)) {
+                group.push(candidate);
+                remaining.splice(idx, 1);
+                addedPreferred = true;
+                break;
+              }
+            }
+          }
+          if (addedPreferred) break;
+        }
+      }
+
+      // Step 2: fill remaining slots by handicap order, skipping restricted conflicts
+      let i = 0;
+      while (group.length < 4 && i < remaining.length) {
+        const candidate = remaining[i];
+        if (!hasConflict(group, candidate)) {
+          group.push(candidate);
+          remaining.splice(i, 1);
+        } else {
+          i++;
+        }
+      }
+
+      // Step 3: edge case — if everyone left conflicts, fill anyway so no one is left out
+      while (group.length < 4 && remaining.length > 0) {
+        group.push(remaining.shift());
+      }
+
+      groups.push(group);
+    }
+
+    return groups;
+  };
+
   const generateTeePairings = (selectedPlayerIds = null) => {
     // Use selected players or all registered players
     const playersToUse = selectedPlayerIds 
@@ -133,12 +208,8 @@ const GolfScoringPremium = () => {
     // Sort by handicap
     const sorted = [...playersToUse].sort((a, b) => a.hcp - b.hcp);
 
-    // Create foursomes
-    const groups = [];
-    for (let i = 0; i < sorted.length; i += 4) {
-      const group = sorted.slice(i, i + 4);
-      groups.push(group);
-    }
+    // Create foursomes, respecting preferred + restricted partner constraints
+    const groups = buildConstrainedGroups(sorted);
 
     // Distribute groups across holes
     const groupsWithTimes = [];
@@ -265,7 +336,10 @@ const GolfScoringPremium = () => {
       id: Date.now().toString(),
       ...formData,
       hcp: parseFloat(formData.hcp),
-      joinDate: new Date().toISOString().split('T')[0]
+      joinDate: new Date().toISOString().split('T')[0],
+      teeHandicaps: {},
+      preferredPartners: [],
+      restrictedPartners: []
     };
     setPlayers([...players, newPlayer]);
     setFormData({ name: '', hcp: '', email: '', isGuest: false, ghin: '' });
@@ -278,8 +352,40 @@ const GolfScoringPremium = () => {
     }
   };
 
+  // ===== PAIRING PREFERENCES =====
+  const togglePreferredPartner = (playerId, partnerId) => {
+    setPlayers(players.map(p => {
+      if (p.id !== playerId) return p;
+      const current = p.preferredPartners || [];
+      const isIn = current.includes(partnerId);
+      return {
+        ...p,
+        preferredPartners: isIn ? current.filter(id => id !== partnerId) : [...current, partnerId],
+        // A player can't be both preferred and restricted at once
+        restrictedPartners: (p.restrictedPartners || []).filter(id => id !== partnerId)
+      };
+    }));
+  };
+
+  const toggleRestrictedPartner = (playerId, partnerId) => {
+    setPlayers(players.map(p => {
+      if (p.id !== playerId) return p;
+      const current = p.restrictedPartners || [];
+      const isIn = current.includes(partnerId);
+      return {
+        ...p,
+        restrictedPartners: isIn ? current.filter(id => id !== partnerId) : [...current, partnerId],
+        preferredPartners: (p.preferredPartners || []).filter(id => id !== partnerId)
+      };
+    }));
+  };
+
   // ===== CSV IMPORT PLAYERS =====
   // Expected header: FirstName,LastName,GHIN,HCP,Email
+  // Expected header: FirstName,LastName,GHIN,Email,Rojo,Amarillo,Blanco,Azul
+  // The Rojo/Amarillo/Blanco/Azul columns are each player's whole-number
+  // course handicap at Summit for that tee. Leave a cell blank (or "NA"/"NH")
+  // if they don't have a handicap for that tee yet.
   const importPlayersFromCSV = (file) => {
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -297,42 +403,65 @@ const GolfScoringPremium = () => {
         let updatedCount = 0;
         const updatedPlayers = [...players];
 
+        const parseTeeValue = (raw) => {
+          if (raw === undefined) return null;
+          const v = raw.trim().toUpperCase();
+          if (v === '' || v === 'NA' || v === 'NH' || v === 'N/A') return null;
+          const num = parseInt(v, 10);
+          return isNaN(num) ? null : num;
+        };
+
         dataLines.forEach(line => {
-          // Basic CSV split (handles simple comma-separated, no embedded commas in quotes for names with commas use quotes)
+          // Basic CSV split (handles simple comma-separated; wrap names with commas in quotes)
           const cols = line.match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g) || [];
           const clean = cols.map(c => c.replace(/^"|"$/g, '').trim());
 
-          if (clean.length < 4) return; // need at least FirstName,LastName,GHIN,HCP
+          if (clean.length < 3) return; // need at least FirstName,LastName,GHIN
 
-          const [firstName, lastName, ghin, hcpRaw, email] = clean;
+          const [firstName, lastName, ghin, email, rojoRaw, amarilloRaw, blancoRaw, azulRaw] = clean;
           const fullName = `${firstName} ${lastName}`.trim();
-          const hcpValue = (hcpRaw && hcpRaw.toUpperCase() !== 'NH') ? parseFloat(hcpRaw) : 0;
-
           if (!fullName) return;
+
+          const teeHandicaps = {};
+          const rojo = parseTeeValue(rojoRaw);
+          const amarillo = parseTeeValue(amarilloRaw);
+          const blanco = parseTeeValue(blancoRaw);
+          const azul = parseTeeValue(azulRaw);
+          if (rojo !== null) teeHandicaps.Rojo = rojo;
+          if (amarillo !== null) teeHandicaps.Amarillo = amarillo;
+          if (blanco !== null) teeHandicaps.Blanco = blanco;
+          if (azul !== null) teeHandicaps.Azul = azul;
+
+          // Default overall HCP: prefer Amarillo (most commonly played tee),
+          // otherwise the first tee handicap found.
+          const defaultHcp = teeHandicaps.Amarillo ?? teeHandicaps.Rojo ?? teeHandicaps.Blanco ?? teeHandicaps.Azul ?? null;
 
           // Check if player already exists by GHIN
           const existingIndex = updatedPlayers.findIndex(p => p.ghin && ghin && p.ghin === ghin);
 
           if (existingIndex >= 0) {
-            // Update existing player
+            const existing = updatedPlayers[existingIndex];
             updatedPlayers[existingIndex] = {
-              ...updatedPlayers[existingIndex],
+              ...existing,
               name: fullName,
-              hcp: isNaN(hcpValue) ? updatedPlayers[existingIndex].hcp : hcpValue,
-              email: email || updatedPlayers[existingIndex].email,
-              ghin: ghin || updatedPlayers[existingIndex].ghin
+              email: email || existing.email,
+              ghin: ghin || existing.ghin,
+              teeHandicaps: { ...(existing.teeHandicaps || {}), ...teeHandicaps },
+              hcp: defaultHcp !== null ? defaultHcp : existing.hcp
             };
             updatedCount++;
           } else {
-            // Add new player
             updatedPlayers.push({
               id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
               name: fullName,
-              hcp: isNaN(hcpValue) ? 0 : hcpValue,
+              hcp: defaultHcp !== null ? defaultHcp : 0,
               email: email || '',
               ghin: ghin || '',
               joinDate: new Date().toISOString().split('T')[0],
-              isGuest: false
+              isGuest: false,
+              teeHandicaps,
+              preferredPartners: [],
+              restrictedPartners: []
             });
             addedCount++;
           }
@@ -448,23 +577,44 @@ const GolfScoringPremium = () => {
     setRounds(rounds.map(round => {
       if (round.id === currentRoundId) {
         const player = players.find(p => p.id === scoreInputData.playerId);
+        const effectiveHcp = getEffectiveHcp(player, scoreInputData.tee);
         const existingScore = round.scores.find(s => s.playerId === scoreInputData.playerId);
 
         if (existingScore) {
           existingScore.grossScore = parseInt(scoreInputData.grossScore);
+          existingScore.tee = scoreInputData.tee;
+          existingScore.hcp = effectiveHcp;
         } else {
           round.scores.push({
             playerId: scoreInputData.playerId,
             name: player.name,
             grossScore: parseInt(scoreInputData.grossScore),
-            hcp: player.hcp
+            hcp: effectiveHcp,
+            tee: scoreInputData.tee
           });
         }
       }
       return round;
     }));
 
-    setScoreInputData({ playerId: '', grossScore: '' });
+    // If an updated handicap was entered, save it to the player's profile,
+    // tracked per tee color (Rojo/Amarillo/Blanco/Azul)
+    if (scoreInputData.updatedHcp !== '' && !isNaN(parseInt(scoreInputData.updatedHcp))) {
+      const newHcp = parseInt(scoreInputData.updatedHcp);
+      setPlayers(prevPlayers => prevPlayers.map(p => {
+        if (p.id !== scoreInputData.playerId) return p;
+        return {
+          ...p,
+          hcp: newHcp,
+          teeHandicaps: {
+            ...(p.teeHandicaps || {}),
+            [scoreInputData.tee]: newHcp
+          }
+        };
+      }));
+    }
+
+    setScoreInputData({ playerId: '', grossScore: '', tee: 'Amarillo', updatedHcp: '' });
   };
 
   const endRound = (roundId) => {
@@ -682,7 +832,7 @@ const GolfScoringPremium = () => {
               margin: '0.25rem 0 0',
               letterSpacing: '0.5px'
             }}>
-              Caribbean Championship Scoring
+              Caribbean Championship Scoring • {COURSE_NAME}
             </p>
           </div>
           {isAuthenticated && (
@@ -1327,7 +1477,7 @@ const GolfScoringPremium = () => {
                   marginBottom: '1.5rem',
                   fontSize: '0.95rem'
                 }}>
-                  📋 Select players, starting hole, and tee time. Auto-pairs by handicap into foursomes with 10-minute intervals.
+                  📋 Select players, starting hole, and tee time. Auto-pairs by handicap into foursomes, honoring each player's preferred/restricted partners set in their profile.
                 </p>
 
                 {/* HOLE 1 CONFIGURATION */}
@@ -1965,7 +2115,8 @@ const GolfScoringPremium = () => {
                       </button>
                       <button
                         onClick={() => {
-                          const text = `Regina Golf Club - Tee Sheet for ${new Date(sheet.date).toLocaleDateString()}\nStarting Hole ${sheet.startingHole} at ${sheet.startingTime}\n\n` + sheet.groups.map(g => 
+                          const holesLine = (sheet.holesUsed || []).map(h => `Hole ${h} @ ${sheet.startTimes['hole' + h]}`).join(' + ');
+                          const text = `Regina Golf Club - Tee Sheet for ${new Date(sheet.date).toLocaleDateString()}\n${COURSE_NAME}\n${holesLine}\n\n` + sheet.groups.map(g => 
                             `GROUP ${g.groupNumber} - HOLE ${g.hole} - ${g.teeTime}\n${g.players.map(p => `  • ${p.name} (HCP ${p.hcp})`).join('\n')}\n`
                           ).join('\n');
                           navigator.clipboard.writeText(text);
@@ -2213,6 +2364,74 @@ const GolfScoringPremium = () => {
                   />
                 </div>
 
+                <div style={{ marginBottom: '1rem' }}>
+                  <label style={{
+                    display: 'block',
+                    fontSize: '0.9rem',
+                    fontWeight: '600',
+                    color: COLORS.primaryDark,
+                    marginBottom: '0.75rem'
+                  }}>
+                    Tee Played
+                  </label>
+                  <div style={{ display: 'flex', gap: '0.75rem' }}>
+                    {TEE_COLORS.map(tee => (
+                      <button
+                        key={tee}
+                        type="button"
+                        onClick={() => setScoreInputData({ ...scoreInputData, tee })}
+                        style={{
+                          flex: 1,
+                          padding: '0.75rem',
+                          background: scoreInputData.tee === tee ? COLORS.primary : COLORS.white,
+                          color: scoreInputData.tee === tee ? COLORS.white : COLORS.primaryDark,
+                          border: `2px solid ${scoreInputData.tee === tee ? COLORS.primary : COLORS.primaryLight}`,
+                          borderRadius: '8px',
+                          fontWeight: '700',
+                          cursor: 'pointer',
+                          fontSize: '0.9rem'
+                        }}
+                      >
+                        {tee}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '1rem' }}>
+                  <label style={{
+                    display: 'block',
+                    fontSize: '0.9rem',
+                    fontWeight: '600',
+                    color: COLORS.primaryDark,
+                    marginBottom: '0.75rem'
+                  }}>
+                    Updated Course Handicap for {scoreInputData.tee} (optional)
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    value={scoreInputData.updatedHcp}
+                    onChange={(e) => setScoreInputData({ ...scoreInputData, updatedHcp: e.target.value })}
+                    placeholder="Leave blank to keep current HCP"
+                    style={{
+                      width: '100%',
+                      padding: '0.875rem',
+                      border: `2px solid ${COLORS.primaryLight}`,
+                      borderRadius: '8px',
+                      fontSize: '1rem',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                  <p style={{
+                    fontSize: '0.75rem',
+                    color: COLORS.slate[600],
+                    margin: '0.5rem 0 0'
+                  }}>
+                    If the player's course handicap for {scoreInputData.tee} changed, enter the new whole number here. It's saved to their profile for that tee only.
+                  </p>
+                </div>
+
                 {scoreInputData.playerId && (
                   <div style={{
                     background: COLORS.primaryLight + '20',
@@ -2222,13 +2441,13 @@ const GolfScoringPremium = () => {
                     border: `1px solid ${COLORS.primaryLight}`
                   }}>
                     <p style={{ margin: '0 0 0.5rem', color: COLORS.slate[600] }}>
-                      Player HCP: <span style={{ fontWeight: '700', color: COLORS.primary }}>
-                        {players.find(p => p.id === scoreInputData.playerId)?.hcp}
+                      {scoreInputData.tee} Course HCP: <span style={{ fontWeight: '700', color: COLORS.primary }}>
+                        {getEffectiveHcp(players.find(p => p.id === scoreInputData.playerId), scoreInputData.tee)}
                       </span>
                     </p>
                     {scoreInputData.grossScore && (
                       <p style={{ margin: 0, color: COLORS.primary, fontWeight: '700' }}>
-                        Net Score: {parseInt(scoreInputData.grossScore) - players.find(p => p.id === scoreInputData.playerId)?.hcp}
+                        Net Score: {parseInt(scoreInputData.grossScore) - getEffectiveHcp(players.find(p => p.id === scoreInputData.playerId), scoreInputData.tee)}
                       </p>
                     )}
                   </div>
@@ -2694,7 +2913,7 @@ const GolfScoringPremium = () => {
                 fontSize: '0.85rem',
                 color: COLORS.slate[700]
               }}>
-                💡 <strong>CSV Import format:</strong> FirstName,LastName,GHIN,HCP,Email (first row is header, use "NH" for no handicap). Existing players are matched and updated by GHIN number.
+                💡 <strong>CSV Import format:</strong> FirstName,LastName,GHIN,Email,Rojo,Amarillo,Blanco,Azul — the last 4 columns are each player's whole-number Summit course handicap for that tee (leave blank or "NA" if not applicable). First row is the header. Existing players are matched and updated by GHIN number.
               </div>
             )}
 
@@ -2963,11 +3182,136 @@ const GolfScoringPremium = () => {
                       <p style={{
                         fontSize: '0.8rem',
                         color: COLORS.slate[600],
-                        margin: 0,
+                        margin: '0 0 1rem',
                         textBreak: 'break-word'
                       }}>
                         {player.email}
                       </p>
+                    )}
+
+                    {player.teeHandicaps && Object.keys(player.teeHandicaps).length > 0 && (
+                      <div style={{
+                        display: 'flex',
+                        gap: '0.5rem',
+                        flexWrap: 'wrap',
+                        marginBottom: '1rem'
+                      }}>
+                        {TEE_COLORS.filter(tee => player.teeHandicaps[tee] !== undefined).map(tee => (
+                          <span key={tee} style={{
+                            fontSize: '0.7rem',
+                            background: COLORS.slate[100],
+                            color: COLORS.primaryDark,
+                            padding: '0.25rem 0.6rem',
+                            borderRadius: '12px',
+                            fontWeight: '600'
+                          }}>
+                            {tee}: {player.teeHandicaps[tee]}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {((player.preferredPartners && player.preferredPartners.length > 0) ||
+                      (player.restrictedPartners && player.restrictedPartners.length > 0)) && (
+                      <div style={{ marginBottom: '1rem', fontSize: '0.75rem' }}>
+                        {player.preferredPartners && player.preferredPartners.length > 0 && (
+                          <p style={{ margin: '0 0 0.25rem', color: COLORS.primary }}>
+                            ✅ Prefers: {player.preferredPartners.map(id => players.find(p => p.id === id)?.name).filter(Boolean).join(', ')}
+                          </p>
+                        )}
+                        {player.restrictedPartners && player.restrictedPartners.length > 0 && (
+                          <p style={{ margin: 0, color: '#C0392B' }}>
+                            🚫 Avoid: {player.restrictedPartners.map(id => players.find(p => p.id === id)?.name).filter(Boolean).join(', ')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {isAuthenticated && (
+                      <button
+                        onClick={() => setEditingPairingsFor(editingPairingsFor === player.id ? null : player.id)}
+                        style={{
+                          width: '100%',
+                          padding: '0.6rem',
+                          background: editingPairingsFor === player.id ? COLORS.primary : COLORS.slate[50],
+                          color: editingPairingsFor === player.id ? COLORS.white : COLORS.primaryDark,
+                          border: `2px solid ${COLORS.primaryLight}`,
+                          borderRadius: '8px',
+                          fontWeight: '700',
+                          cursor: 'pointer',
+                          fontSize: '0.8rem'
+                        }}
+                      >
+                        🔗 Manage Pairings
+                      </button>
+                    )}
+
+                    {editingPairingsFor === player.id && (
+                      <div style={{
+                        marginTop: '1rem',
+                        padding: '1rem',
+                        background: COLORS.slate[50],
+                        borderRadius: '10px',
+                        border: `1px solid ${COLORS.primaryLight}`
+                      }}>
+                        <p style={{
+                          fontSize: '0.75rem',
+                          fontWeight: '700',
+                          color: COLORS.primary,
+                          margin: '0 0 0.5rem',
+                          textTransform: 'uppercase'
+                        }}>
+                          ✅ Prefer to play with
+                        </p>
+                        <div style={{ maxHeight: '150px', overflowY: 'auto', marginBottom: '1rem' }}>
+                          {players.filter(p => p.id !== player.id).map(other => (
+                            <label key={`pref-${other.id}`} style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.5rem',
+                              fontSize: '0.8rem',
+                              padding: '0.25rem 0',
+                              cursor: 'pointer'
+                            }}>
+                              <input
+                                type="checkbox"
+                                checked={(player.preferredPartners || []).includes(other.id)}
+                                onChange={() => togglePreferredPartner(player.id, other.id)}
+                              />
+                              {other.name}
+                            </label>
+                          ))}
+                        </div>
+
+                        <p style={{
+                          fontSize: '0.75rem',
+                          fontWeight: '700',
+                          color: '#C0392B',
+                          margin: '0 0 0.5rem',
+                          textTransform: 'uppercase'
+                        }}>
+                          🚫 Cannot play with
+                        </p>
+                        <div style={{ maxHeight: '150px', overflowY: 'auto' }}>
+                          {players.filter(p => p.id !== player.id).map(other => (
+                            <label key={`restrict-${other.id}`} style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.5rem',
+                              fontSize: '0.8rem',
+                              padding: '0.25rem 0',
+                              cursor: 'pointer'
+                            }}>
+                              <input
+                                type="checkbox"
+                                checked={(player.restrictedPartners || []).includes(other.id)}
+                                onChange={() => toggleRestrictedPartner(player.id, other.id)}
+                              />
+                              {other.name}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
                 );
@@ -3243,7 +3587,7 @@ const GolfScoringPremium = () => {
           fontSize: '0.85rem',
           margin: 0
         }}>
-          Professional Golf Management • Panama
+          {COURSE_NAME}
         </p>
       </footer>
 
