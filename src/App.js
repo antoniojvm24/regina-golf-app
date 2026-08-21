@@ -43,14 +43,15 @@ const GolfScoringPremium = () => {
 
   // Data
   const [players, setPlayers] = useState([
-    { id: '1', name: 'Antonio', hcp: 8, email: 'antonio@golf.com', joinDate: '2024-01-01', isGuest: false },
-    { id: '2', name: 'Carlos', hcp: 15, email: 'carlos@golf.com', joinDate: '2024-01-01', isGuest: false },
-    { id: '3', name: 'Diego', hcp: 22, email: 'diego@golf.com', joinDate: '2024-01-01', isGuest: false },
-    { id: '4', name: 'Miguel', hcp: 5, email: 'miguel@golf.com', joinDate: '2024-01-01', isGuest: false },
-    { id: '5', name: 'Juan', hcp: 18, email: 'juan@golf.com', joinDate: '2024-01-01', isGuest: false },
+    { id: '1', name: 'Antonio', hcp: 8, email: 'antonio@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE001' },
+    { id: '2', name: 'Carlos', hcp: 15, email: 'carlos@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE002' },
+    { id: '3', name: 'Diego', hcp: 22, email: 'diego@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE003' },
+    { id: '4', name: 'Miguel', hcp: 5, email: 'miguel@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE004' },
+    { id: '5', name: 'Juan', hcp: 18, email: 'juan@golf.com', joinDate: '2024-01-01', isGuest: false, ghin: 'SAMPLE005' },
   ]);
 
   const [teeSheets, setTeeSheets] = useState([]);
+  const [birdieCompetition, setBirdieCompetition] = useState([]);
   
   // Tee time configuration
   const TEE_TIME_OPTIONS = [
@@ -81,7 +82,7 @@ const GolfScoringPremium = () => {
   const [tournaments, setTournaments] = useState([]);
   const [currentRoundId, setCurrentRoundId] = useState(null);
   const [scoreInputData, setScoreInputData] = useState({ playerId: '', grossScore: '' });
-  const [formData, setFormData] = useState({ name: '', hcp: '', email: '', isGuest: false });
+  const [formData, setFormData] = useState({ name: '', hcp: '', email: '', isGuest: false, ghin: '' });
   const [newRoundType, setNewRoundType] = useState('regular');
   const [tournamentData, setTournamentData] = useState({ name: '', date: '' });
 
@@ -267,7 +268,7 @@ const GolfScoringPremium = () => {
       joinDate: new Date().toISOString().split('T')[0]
     };
     setPlayers([...players, newPlayer]);
-    setFormData({ name: '', hcp: '', email: '', isGuest: false });
+    setFormData({ name: '', hcp: '', email: '', isGuest: false, ghin: '' });
     setShowAddPlayer(false);
   };
 
@@ -275,6 +276,152 @@ const GolfScoringPremium = () => {
     if (window.confirm('Delete player?')) {
       setPlayers(players.filter(p => p.id !== id));
     }
+  };
+
+  // ===== CSV IMPORT PLAYERS =====
+  // Expected header: FirstName,LastName,GHIN,HCP,Email
+  const importPlayersFromCSV = (file) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const text = e.target.result;
+        const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
+        if (lines.length < 2) {
+          alert('CSV file appears empty');
+          return;
+        }
+
+        // Skip header row
+        const dataLines = lines.slice(1);
+        let addedCount = 0;
+        let updatedCount = 0;
+        const updatedPlayers = [...players];
+
+        dataLines.forEach(line => {
+          // Basic CSV split (handles simple comma-separated, no embedded commas in quotes for names with commas use quotes)
+          const cols = line.match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g) || [];
+          const clean = cols.map(c => c.replace(/^"|"$/g, '').trim());
+
+          if (clean.length < 4) return; // need at least FirstName,LastName,GHIN,HCP
+
+          const [firstName, lastName, ghin, hcpRaw, email] = clean;
+          const fullName = `${firstName} ${lastName}`.trim();
+          const hcpValue = (hcpRaw && hcpRaw.toUpperCase() !== 'NH') ? parseFloat(hcpRaw) : 0;
+
+          if (!fullName) return;
+
+          // Check if player already exists by GHIN
+          const existingIndex = updatedPlayers.findIndex(p => p.ghin && ghin && p.ghin === ghin);
+
+          if (existingIndex >= 0) {
+            // Update existing player
+            updatedPlayers[existingIndex] = {
+              ...updatedPlayers[existingIndex],
+              name: fullName,
+              hcp: isNaN(hcpValue) ? updatedPlayers[existingIndex].hcp : hcpValue,
+              email: email || updatedPlayers[existingIndex].email,
+              ghin: ghin || updatedPlayers[existingIndex].ghin
+            };
+            updatedCount++;
+          } else {
+            // Add new player
+            updatedPlayers.push({
+              id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
+              name: fullName,
+              hcp: isNaN(hcpValue) ? 0 : hcpValue,
+              email: email || '',
+              ghin: ghin || '',
+              joinDate: new Date().toISOString().split('T')[0],
+              isGuest: false
+            });
+            addedCount++;
+          }
+        });
+
+        setPlayers(updatedPlayers);
+        alert(`✅ Import complete!\n${addedCount} new players added\n${updatedCount} existing players updated`);
+      } catch (err) {
+        alert('Error reading CSV file. Please check the format matches: FirstName,LastName,GHIN,HCP,Email');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  // ===== CSV EXPORT STATS (Full Roster with Round History) =====
+  const exportStatsCSV = () => {
+    // Get all rounds sorted by date
+    const sortedRounds = [...rounds].sort((a, b) => new Date(a.date) - new Date(b.date));
+
+    // Build header: Player, GHIN, HCP, then each round date
+    const header = ['Player', 'GHIN', 'HCP', ...sortedRounds.map(r => r.date)];
+
+    // Build one row per player
+    const rows = players.map(player => {
+      const row = [player.name, player.ghin || '', player.hcp];
+      sortedRounds.forEach(round => {
+        const scoreEntry = round.scores.find(s => s.playerId === player.id);
+        row.push(scoreEntry ? scoreEntry.grossScore : 'X');
+      });
+      return row;
+    });
+
+    // Convert to CSV text
+    const csvContent = [header, ...rows]
+      .map(row => row.map(val => `"${val}"`).join(','))
+      .join('\n');
+
+    const element = document.createElement('a');
+    element.setAttribute('href', 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent));
+    element.setAttribute('download', `regina-golf-stats-${new Date().toISOString().split('T')[0]}.csv`);
+    element.style.display = 'none';
+    document.body.appendChild(element);
+    element.click();
+    document.body.removeChild(element);
+  };
+
+  // ===== BIRDIE COMPETITION (Par 3, $1 pot) =====
+  const addBirdieWinner = (roundId, playerId, holeNumber) => {
+    const player = players.find(p => p.id === playerId);
+    const round = rounds.find(r => r.id === roundId);
+    if (!player || !round) return;
+
+    const newBirdie = {
+      id: Date.now().toString(),
+      roundId,
+      roundDate: round.date,
+      playerId,
+      playerName: player.name,
+      holeNumber: holeNumber || null,
+      timestamp: new Date().toLocaleString()
+    };
+
+    setBirdieCompetition([...birdieCompetition, newBirdie]);
+  };
+
+  const removeBirdieEntry = (birdieId) => {
+    setBirdieCompetition(birdieCompetition.filter(b => b.id !== birdieId));
+  };
+
+  const getBirdiePotForRound = (roundId) => {
+    const roundBirdies = birdieCompetition.filter(b => b.roundId === roundId);
+    // Every player who DIDN'T get a birdie pays $1 into the pot, winners split the pot
+    // Simplified model: pot = $1 per participant in the round, winners split evenly
+    const round = rounds.find(r => r.id === roundId);
+    const totalParticipants = round ? round.scores.length : 0;
+    const potTotal = totalParticipants; // $1 per player
+    const winners = [...new Set(roundBirdies.map(b => b.playerId))];
+    const perWinnerShare = winners.length > 0 ? (potTotal / winners.length).toFixed(2) : 0;
+
+    return {
+      totalParticipants,
+      potTotal,
+      winners: winners.map(id => {
+        const p = players.find(pl => pl.id === id);
+        const birdieCount = roundBirdies.filter(b => b.playerId === id).length;
+        return { id, name: p ? p.name : 'Unknown', birdieCount, share: perWinnerShare };
+      }),
+      allEntries: roundBirdies
+    };
   };
 
   // ===== ROUND MANAGEMENT =====
@@ -593,6 +740,7 @@ const GolfScoringPremium = () => {
             { id: 'scores', label: 'Scoring', icon: '⛳' },
             { id: 'tee_times', label: 'Tee Times', icon: '🕐' },
             { id: 'tournaments', label: 'Tournaments', icon: '🏆' },
+            { id: 'birdiepot', label: 'Birdie Pot', icon: '🍀' },
             { id: 'roster', label: 'Players', icon: '👥' },
             { id: 'stats', label: 'Stats', icon: '📈' },
             { id: 'admin', label: 'Admin', icon: '⚙️' },
@@ -2216,6 +2364,241 @@ const GolfScoringPremium = () => {
           </div>
         )}
 
+        {/* BIRDIE POT */}
+        {activeTab === 'birdiepot' && (
+          <div>
+            <div style={{
+              marginBottom: '2rem'
+            }}>
+              <h2 style={{
+                fontSize: '2.5rem',
+                fontFamily: 'Georgia, serif',
+                color: COLORS.primaryDark,
+                margin: 0,
+                fontWeight: '700'
+              }}>
+                🍀 Birdie Pot — Par 3 Competition
+              </h2>
+              <p style={{
+                color: COLORS.slate[600],
+                marginTop: '0.5rem',
+                fontSize: '0.95rem'
+              }}>
+                $1 per player, per round. Anyone who birdies a Par 3 splits the pot for that round.
+              </p>
+            </div>
+
+            {rounds.length === 0 && (
+              <div style={{
+                background: COLORS.white,
+                borderRadius: '15px',
+                padding: '3rem',
+                textAlign: 'center',
+                color: COLORS.slate[600]
+              }}>
+                No rounds yet. Create a round in the Scoring tab first.
+              </div>
+            )}
+
+            {[...rounds].sort((a, b) => new Date(b.date) - new Date(a.date)).map(round => {
+              const potInfo = getBirdiePotForRound(round.id);
+              return (
+                <div key={round.id} style={{
+                  background: COLORS.white,
+                  borderRadius: '15px',
+                  marginBottom: '1.5rem',
+                  border: `2px solid ${COLORS.primaryLight}`,
+                  overflow: 'hidden',
+                  boxShadow: '0 5px 15px rgba(0,0,0,0.05)'
+                }}>
+                  {/* HEADER */}
+                  <div style={{
+                    background: `linear-gradient(135deg, ${COLORS.primaryLight}, ${COLORS.primary})`,
+                    padding: '1.25rem 1.5rem',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '1rem'
+                  }}>
+                    <div>
+                      <h3 style={{
+                        margin: 0,
+                        color: COLORS.white,
+                        fontFamily: 'Georgia, serif',
+                        fontSize: '1.2rem'
+                      }}>
+                        {new Date(round.date).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+                      </h3>
+                      <p style={{ margin: '0.25rem 0 0', color: COLORS.cream, fontSize: '0.85rem' }}>
+                        {round.type === 'tournament' ? '🏆 Tournament' : 'Regular Round'} • {potInfo.totalParticipants} players
+                      </p>
+                    </div>
+                    <div style={{
+                      background: COLORS.gold,
+                      color: COLORS.primaryDark,
+                      padding: '0.6rem 1.25rem',
+                      borderRadius: '10px',
+                      fontWeight: '700',
+                      fontSize: '1.1rem'
+                    }}>
+                      💰 Pot: ${potInfo.potTotal}
+                    </div>
+                  </div>
+
+                  <div style={{ padding: '1.5rem' }}>
+                    {/* WINNERS */}
+                    {potInfo.winners.length > 0 ? (
+                      <div style={{ marginBottom: '1.5rem' }}>
+                        <h4 style={{
+                          fontSize: '0.9rem',
+                          fontWeight: '700',
+                          color: COLORS.primaryDark,
+                          textTransform: 'uppercase',
+                          margin: '0 0 0.75rem'
+                        }}>
+                          🏅 Winners (split the pot)
+                        </h4>
+                        <div style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
+                          gap: '0.75rem'
+                        }}>
+                          {potInfo.winners.map(w => (
+                            <div key={w.id} style={{
+                              background: `${COLORS.gold}20`,
+                              border: `2px solid ${COLORS.gold}`,
+                              borderRadius: '10px',
+                              padding: '0.85rem 1rem'
+                            }}>
+                              <p style={{ margin: 0, fontWeight: '700', color: COLORS.primaryDark }}>
+                                {w.name}
+                              </p>
+                              <p style={{ margin: '0.25rem 0 0', fontSize: '0.8rem', color: COLORS.slate[600] }}>
+                                {w.birdieCount} birdie{w.birdieCount !== 1 ? 's' : ''} • wins ${w.share}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <p style={{ color: COLORS.slate[600], fontSize: '0.9rem', marginBottom: '1.5rem' }}>
+                        No birdies logged yet for this round.
+                      </p>
+                    )}
+
+                    {/* LOG ENTRIES */}
+                    {potInfo.allEntries.length > 0 && (
+                      <div style={{ marginBottom: '1.5rem' }}>
+                        <h4 style={{
+                          fontSize: '0.9rem',
+                          fontWeight: '700',
+                          color: COLORS.primaryDark,
+                          textTransform: 'uppercase',
+                          margin: '0 0 0.75rem'
+                        }}>
+                          Birdie Log
+                        </h4>
+                        {potInfo.allEntries.map(entry => (
+                          <div key={entry.id} style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '0.6rem 0.85rem',
+                            background: COLORS.slate[50],
+                            borderRadius: '8px',
+                            marginBottom: '0.5rem'
+                          }}>
+                            <span style={{ fontSize: '0.9rem', color: COLORS.primaryDark }}>
+                              🍀 {entry.playerName}{entry.holeNumber ? ` — Hole ${entry.holeNumber}` : ''}
+                            </span>
+                            {isAuthenticated && (
+                              <button
+                                onClick={() => removeBirdieEntry(entry.id)}
+                                style={{
+                                  background: 'transparent',
+                                  border: 'none',
+                                  color: '#FF6B6B',
+                                  cursor: 'pointer',
+                                  fontSize: '0.9rem'
+                                }}
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* ADD BIRDIE ENTRY */}
+                    {isAuthenticated && (
+                      <div style={{
+                        background: COLORS.slate[50],
+                        borderRadius: '10px',
+                        padding: '1rem',
+                        display: 'flex',
+                        gap: '0.75rem',
+                        flexWrap: 'wrap',
+                        alignItems: 'center'
+                      }}>
+                        <select
+                          id={`birdie-player-${round.id}`}
+                          style={{
+                            padding: '0.6rem',
+                            borderRadius: '8px',
+                            border: `2px solid ${COLORS.primaryLight}`,
+                            fontSize: '0.9rem'
+                          }}
+                        >
+                          {round.scores.map(s => (
+                            <option key={s.playerId} value={s.playerId}>{s.name}</option>
+                          ))}
+                        </select>
+                        <select
+                          id={`birdie-hole-${round.id}`}
+                          style={{
+                            padding: '0.6rem',
+                            borderRadius: '8px',
+                            border: `2px solid ${COLORS.primaryLight}`,
+                            fontSize: '0.9rem'
+                          }}
+                        >
+                          <option value="3">Hole 3 (Par 3)</option>
+                          <option value="6">Hole 6 (Par 3)</option>
+                          <option value="12">Hole 12 (Par 3)</option>
+                          <option value="16">Hole 16 (Par 3)</option>
+                        </select>
+                        <button
+                          onClick={() => {
+                            const playerSelect = document.getElementById(`birdie-player-${round.id}`);
+                            const holeSelect = document.getElementById(`birdie-hole-${round.id}`);
+                            if (playerSelect && playerSelect.value) {
+                              addBirdieWinner(round.id, playerSelect.value, holeSelect ? holeSelect.value : null);
+                            }
+                          }}
+                          style={{
+                            padding: '0.6rem 1.25rem',
+                            background: COLORS.primary,
+                            color: COLORS.white,
+                            border: 'none',
+                            borderRadius: '8px',
+                            fontWeight: '700',
+                            cursor: 'pointer',
+                            fontSize: '0.9rem'
+                          }}
+                        >
+                          🍀 Log Birdie
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* ROSTER */}
         {activeTab === 'roster' && (
           <div>
@@ -2237,23 +2620,83 @@ const GolfScoringPremium = () => {
                 Players Roster
               </h2>
               {isAuthenticated && (
-                <button
-                  onClick={() => setShowAddPlayer(true)}
-                  style={{
-                    padding: '0.875rem 1.5rem',
-                    background: COLORS.primary,
-                    color: COLORS.white,
-                    border: 'none',
-                    borderRadius: '10px',
-                    fontWeight: '700',
-                    cursor: 'pointer',
-                    fontSize: '0.95rem'
-                  }}
-                >
-                  ⊕ Add Player
-                </button>
+                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <label
+                    htmlFor="csv-import-input"
+                    style={{
+                      padding: '0.875rem 1.5rem',
+                      background: COLORS.gold,
+                      color: COLORS.primaryDark,
+                      border: 'none',
+                      borderRadius: '10px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      fontSize: '0.95rem',
+                      display: 'inline-flex',
+                      alignItems: 'center'
+                    }}
+                  >
+                    ⬆️ Import CSV
+                  </label>
+                  <input
+                    id="csv-import-input"
+                    type="file"
+                    accept=".csv"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files[0]) {
+                        importPlayersFromCSV(e.target.files[0]);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                  <button
+                    onClick={exportStatsCSV}
+                    style={{
+                      padding: '0.875rem 1.5rem',
+                      background: COLORS.primaryLight,
+                      color: COLORS.primaryDark,
+                      border: 'none',
+                      borderRadius: '10px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      fontSize: '0.95rem'
+                    }}
+                  >
+                    ⬇️ Export Stats
+                  </button>
+                  <button
+                    onClick={() => setShowAddPlayer(true)}
+                    style={{
+                      padding: '0.875rem 1.5rem',
+                      background: COLORS.primary,
+                      color: COLORS.white,
+                      border: 'none',
+                      borderRadius: '10px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      fontSize: '0.95rem'
+                    }}
+                  >
+                    ⊕ Add Player
+                  </button>
+                </div>
               )}
             </div>
+
+            {isAuthenticated && (
+              <div style={{
+                background: `${COLORS.primaryLight}20`,
+                border: `1px solid ${COLORS.primaryLight}`,
+                borderRadius: '10px',
+                padding: '1rem 1.5rem',
+                marginBottom: '1.5rem',
+                fontSize: '0.85rem',
+                color: COLORS.slate[700]
+              }}>
+                💡 <strong>CSV Import format:</strong> FirstName,LastName,GHIN,HCP,Email (first row is header, use "NH" for no handicap). Existing players are matched and updated by GHIN number.
+              </div>
+            )}
 
             {showAddPlayer && (
               <div style={{
@@ -2322,6 +2765,22 @@ const GolfScoringPremium = () => {
                     boxSizing: 'border-box'
                   }}
                   step="0.1"
+                />
+
+                <input
+                  type="text"
+                  placeholder="GHIN Number (optional)"
+                  value={formData.ghin || ''}
+                  onChange={(e) => setFormData({ ...formData, ghin: e.target.value })}
+                  style={{
+                    width: '100%',
+                    padding: '0.875rem',
+                    border: `2px solid ${COLORS.primaryLight}`,
+                    borderRadius: '8px',
+                    marginBottom: '1rem',
+                    fontSize: '1rem',
+                    boxSizing: 'border-box'
+                  }}
                 />
 
                 <input
@@ -2401,7 +2860,7 @@ const GolfScoringPremium = () => {
                           color: COLORS.slate[600],
                           margin: 0
                         }}>
-                          {player.isGuest ? '👥 Guest' : '⛳ Member'}
+                          {player.isGuest ? '👥 Guest' : '⛳ Member'}{player.ghin ? ` • GHIN ${player.ghin}` : ''}
                         </p>
                       </div>
                       {isAuthenticated && (
